@@ -105,11 +105,44 @@ const cv=document.getElementById('cv'), c=cv.getContext('2d'), f=document.getEle
 const frame=new Image();
 let photo=null, ready=false, x=0, y=0, last=null;
 const W=cv.width, H=cv.height;
+// Pre-render a strongly softened background, including on Safari versions
+// without CanvasRenderingContext2D.filter support.
+const backdrop=document.createElement('canvas');
+backdrop.width=W; backdrop.height=H;
+const bc=backdrop.getContext('2d');
+function prepareBackdrop(im){
+  const tiny=document.createElement('canvas');
+  tiny.width=18; tiny.height=32;
+  const t=tiny.getContext('2d');
+  t.imageSmoothingEnabled=true; t.imageSmoothingQuality='high';
+  const scale=Math.max(18/im.width,32/im.height);
+  const w=im.width*scale,h=im.height*scale;
+  t.drawImage(im,(18-w)/2,(32-h)/2,w,h);
+  // Blur the small raster using repeated weighted neighborhood averaging.
+  const data=t.getImageData(0,0,18,32), a=data.data;
+  for(let pass=0;pass<4;pass++){
+    const src=new Uint8ClampedArray(a);
+    for(let y=0;y<32;y++)for(let x=0;x<18;x++)for(let k=0;k<3;k++){
+      let sum=0,weight=0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        const xx=Math.max(0,Math.min(17,x+dx)), yy=Math.max(0,Math.min(31,y+dy));
+        const q=(dx===0?2:1)*(dy===0?2:1);
+        sum+=src[(yy*18+xx)*4+k]*q;weight+=q;
+      }
+      a[(y*18+x)*4+k]=sum/weight;
+    }
+  }
+  t.putImageData(data,0,0);
+  bc.fillStyle='#fff';bc.fillRect(0,0,W,H);
+  bc.imageSmoothingEnabled=true;bc.imageSmoothingQuality='high';
+  bc.drawImage(tiny,0,0,W,H);
+}
 
 function draw(){
   c.fillStyle='#fff';
   c.fillRect(0,0,W,H);
   if(photo){
+    c.drawImage(backdrop,0,0,W,H);
     let s=Math.max(W/photo.width,H/photo.height)*Number(z.value), w=photo.width*s, h=photo.height*s;
     let bx=(w>=W && Number(z.value)>=1 ? (w-W)/2 : Math.max(Math.abs(w-W)/2, W*0.20)), by=(h>=H && Number(z.value)>=1 ? (h-H)/2 : Math.max(Math.abs(h-H)/2, H*0.20));
     x=Math.max(-bx,Math.min(bx,x));
@@ -127,7 +160,7 @@ frame.src='marco.png';
 function loadPhoto(input){
   if(!input.files[0]) return;
   const url=URL.createObjectURL(input.files[0]), im=new Image();
-  im.onload=()=>{photo=im; x=y=0; z.value=1; URL.revokeObjectURL(url); msg.textContent=''; draw()};
+  im.onload=()=>{prepareBackdrop(im); photo=im; x=y=0; z.value=1; URL.revokeObjectURL(url); msg.textContent=''; draw()};
   im.onerror=()=>{URL.revokeObjectURL(url); msg.textContent='No se pudo abrir la foto. Prueba con JPG o PNG.'};
   im.src=url;
 }
